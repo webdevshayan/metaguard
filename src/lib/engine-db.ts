@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 
 import type { EngineDb, SiteRow } from "./sites";
@@ -49,6 +49,25 @@ export function makeEngineDb(): EngineDb {
     },
     async updateSite(siteId, patch) {
       await db.update(schema.sites).set(patch).where(eq(schema.sites.id, siteId));
+    },
+    async consumeQuota(siteId, nextResetAt) {
+      const rows = await db.select().from(schema.sites).where(eq(schema.sites.id, siteId));
+      const site = rows[0];
+      if (!site) return 0;
+      if (new Date(site.quotaResetAt).getTime() <= Date.now()) {
+        // Guarded so concurrent workers cannot double-reset a fresh window.
+        await db
+          .update(schema.sites)
+          .set({ verificationsToday: 0, quotaResetAt: nextResetAt })
+          .where(and(eq(schema.sites.id, siteId), eq(schema.sites.quotaResetAt, site.quotaResetAt)));
+      }
+      // Atomic increment: the counter lives in SQL, not in a read-modify-write.
+      const updated = await db
+        .update(schema.sites)
+        .set({ verificationsToday: sql`${schema.sites.verificationsToday} + 1` })
+        .where(eq(schema.sites.id, siteId))
+        .returning({ verificationsToday: schema.sites.verificationsToday });
+      return updated[0]?.verificationsToday ?? 0;
     },
     async deleteSite(userId, siteId) {
       const site = await db

@@ -35,9 +35,8 @@ export async function POST(req: NextRequest) {
   if (!apiKeyRateOk(site.apiKeyHash)) {
     return NextResponse.json({ error: { message: "rate limited", type: "rate_limit_error" } }, { status: 429 });
   }
+  // checkQuota atomically increments the daily counter; no read-modify-write.
   const quota = await checkQuota(db, site);
-  // Persist the incremented counter + (possibly) the reset window.
-  await db.updateSite(site.id, { verificationsToday: quota.usedToday });
 
   let body: VerifySignals & { event_id?: string } = {};
   try {

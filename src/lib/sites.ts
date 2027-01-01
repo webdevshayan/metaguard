@@ -26,6 +26,8 @@ export interface EngineDb {
   getSiteForUser(userId: string, siteId: string): Promise<SiteRow | null>;
   insertSite(site: SiteRow): Promise<void>;
   updateSite(siteId: string, patch: { revoked?: number; verificationsToday?: number; quotaResetAt?: string }): Promise<void>;
+  /** Atomically bumps the daily verification counter; returns the new value. */
+  consumeQuota(siteId: string, nextResetAt: string): Promise<number>;
   deleteSite(userId: string, siteId: string): Promise<boolean>;
   insertVerification(v: { id: string; siteId: string; receivedAt: number; verdict: string; confidence: number; receiptId: string; signalsJson: string }): Promise<void>;
   insertReceipt(r: { id: string; siteId: string; eventId: string; contentHash: string; signature: string; createdAt: number }): Promise<void>;
@@ -100,14 +102,9 @@ export interface QuotaState {
 }
 
 export async function checkQuota(db: EngineDb, site: SiteRow): Promise<QuotaState> {
-  const now = Date.now();
-  let { verificationsToday, quotaResetAt } = site;
-  if (new Date(quotaResetAt).getTime() <= now) {
-    verificationsToday = 0;
-    quotaResetAt = nextMidnight(now);
-    await db.updateSite(site.id, { verificationsToday: 0, quotaResetAt });
-  }
-  const usedToday = verificationsToday;
-  const overage = Math.max(0, usedToday + 1 - FREE_DAILY_QUOTA);
-  return { ok: usedToday < FREE_DAILY_QUOTA || overage > 0, usedToday: usedToday + 1, overage };
+  // The increment happens atomically inside the DB layer (consumeQuota);
+  // there is no check-then-act window between read and write.
+  const usedToday = await db.consumeQuota(site.id, nextMidnight(Date.now()));
+  const overage = Math.max(0, usedToday - FREE_DAILY_QUOTA);
+  return { ok: usedToday <= FREE_DAILY_QUOTA || overage > 0, usedToday, overage };
 }
