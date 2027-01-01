@@ -108,6 +108,13 @@ describe("site service + quota (fake EngineDb)", () => {
       },
       async insertSite(site) { rows.set(site.id, site); },
       async updateSite(siteId, patch) { const s = rows.get(siteId); if (s) Object.assign(s, patch); },
+      async consumeQuota(siteId, nextResetAt) {
+        const s = rows.get(siteId);
+        if (!s) return 0;
+        if (new Date(s.quotaResetAt).getTime() <= Date.now()) { s.verificationsToday = 0; s.quotaResetAt = nextResetAt; }
+        s.verificationsToday = (s.verificationsToday ?? 0) + 1;
+        return s.verificationsToday;
+      },
       async deleteSite(userId, siteId) {
         const s = rows.get(siteId);
         if (!s || s.userId !== userId) return false;
